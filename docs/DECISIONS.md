@@ -26,4 +26,11 @@ Settled decisions and why, newest first. Don't relitigate; update an entry if th
   leaves `STOPPED-bot-check.txt`; fetch refuses until a human deletes it. Age-gated videos also
   say "sign in to confirm (your age)" and are classed `unavailable` instead. Why: owner rule, no
   workarounds.
+- 2026-12-14: `get` fetches one video on demand and is separate from the bulk `fetch`: it
+  ignores `STOPPED-bot-check.txt` (never writes or deletes it), keeps no ledger entry, takes no
+  lock and sends one request with no retry (yt-dlp itself does not retry 403/429). On a refusal it
+  exits 3 with a message to wait. Why: an agent reading one video a user named is not the bulk
+  harvest the stop file guards; one request is ordinary use. Bulk stays paced in `fetch`.
+- 2026-12-14: Cached transcripts also store title, channel and upload date when known (older
+  entries have none; their `get` header is just the URL).
 - 2026-11-13: Test fixtures are synthetic. Why: real transcripts are copyrighted and stay local.

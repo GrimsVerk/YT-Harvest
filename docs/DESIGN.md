@@ -19,12 +19,16 @@ Any project and its agents. Each brings its own channels file; this repo holds n
 
 0. Write a channels file (copy `channels.example.toml`, keep it outside this repo) and pass it
    with `--channels FILE`, or set `channels_file` in `local.toml`. Without one, every command but
-   `text` and `where` stops with a clear message.
+   `get`, `text` and `where` stops with a clear message.
 1. `yt-harvest index`: list every configured channel into `<data_root>/index/<slug>.jsonl`.
 2. `yt-harvest fetch` (or `scripts/harvest-bg.sh` detached): cache transcripts, picks first,
    then newest first; resumable; halts on a bot check.
 3. `yt-harvest channels`, `status`, `picks`, `select`, `text VIDEO_ID`: check the list, see
    progress, choose, read.
+4. `yt-harvest get URL_OR_ID [--lang L] [--timestamps]`: any one video on demand, no channel
+   list needed. Cached transcript if present, else one request, cached like `fetch` does; prints
+   a header line (title | channel | date | URL) and the text. Exit 1: no captions, unavailable or
+   error; 2: not a YouTube link/id; 3: YouTube refused (429 / bot check), no retry.
 
 ## Approach
 
@@ -39,7 +43,9 @@ Any project and its agents. Each brings its own channels file; this repo holds n
   `excluded_members_only`, `excluded_upcoming`, `excluded_out_of_range` (only if `start_date` set).
   Byte-stable JSONL.
 - `transcripts.py`: json3 preferred, WebVTT fallback with roll-up de-duplication; cache at
-  `<data_root>/transcripts/<id>.json`; `fetch_all` paces requests (`fetch_delay_seconds`).
+  `<data_root>/transcripts/<id>.json` (`<id>.<lang>.json` for a language other than English);
+  `fetch_all` paces requests (`fetch_delay_seconds`); `get_transcript` serves one video on demand.
+- `urls.py`: a pasted link (watch, youtu.be, shorts, live, embed) or bare id to a video id.
 - `ledger.py`: `failures.jsonl` with classes `no_captions`, `unavailable` (both final),
   `fetch_error` (retried), `bot_check` (halts at once; `fetch` writes `STOPPED-bot-check.txt` and
   refuses to run until a human deletes it).

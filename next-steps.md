@@ -17,6 +17,9 @@ Branch `harvest-1`, draft PR #1 (brief: `chief-of-staff/briefs/yt-harvest-1.md`)
   (owner decides when): delete the stop file, then `scripts/harvest-bg.sh --no-index` with the
   list set (`--channels FILE` or `channels_file`). Pacing is 15 s per video, ~2 days for
   everything; the 10 most-viewed + 10 most-recent per channel come first, ~1 h.
+- Done (2026-12-14): `yt-harvest get URL_OR_ID [--lang] [--timestamps]`, one video on demand
+  for any agent (e.g. called from a Claude Code skill). Separate from the bulk
+  fetch: one request, no retry, leaves the stop file alone.
 - Next, once picks are cached: read each channel's picks (`uv run yt-harvest picks`) with the
   template brief `docs/reader-brief.md`; per-channel notes go to `<data_root>/notes/<slug>.md`,
   ideas to the project that uses them.

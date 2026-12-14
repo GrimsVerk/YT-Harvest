@@ -20,6 +20,21 @@ uv run yt-harvest picks            # most-viewed and most-recent per channel
 uv run yt-harvest text VIDEO_ID    # read one transcript
 ```
 
+One video on demand (no channel list needed):
+
+```sh
+uv run yt-harvest get https://youtu.be/VIDEO_ID         # cached, else fetched once and cached
+uv run yt-harvest get VIDEO_ID --timestamps             # [m:ss] mark per paragraph
+uv run yt-harvest get URL --lang de                     # captions in another language
+uv run yt-harvest get URL --timestamps | grep -i word   # search it
+```
+
+`get` takes watch, youtu.be, shorts, live and embed links (extra parameters are fine) or a bare
+11-character id. It prints a header line (title | channel | upload date | URL), then the text.
+Exit codes: 1 no captions, unavailable or other error; 2 not a YouTube link; 3 YouTube refused
+(HTTP 429 or bot check): it does not retry, so wait some hours. For many videos use the paced
+`fetch`, never a loop over `get`.
+
 Transcripts and index files are copyrighted material and stay in the data root, never in git.
 Channel lists and the ideas mined from them belong to the project that uses the tool, not here.
 

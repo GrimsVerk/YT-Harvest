@@ -5,7 +5,8 @@ is never fetched again. Nothing here imports `yt-dlp`; every byte from YouTube
 arrives through `ytdlp.py`.
 
 Cache: `<data_root>/transcripts/<video_id>.json`, one deterministic JSON record
-per video. Transcripts are copyrighted: they stay in the data root, never in git.
+per video (`<video_id>.<lang>.json` for a language other than English).
+Transcripts are copyrighted: they stay in the data root, never in git.
 """
 
 from __future__ import annotations
@@ -30,8 +31,11 @@ _TIMESTAMP = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})")
 _ARROW = "-->"
 
 
+ENGLISH = "en"
+
+
 class NoCaptions(Exception):
-    """The video genuinely has no English caption track (an answer, not a failure)."""
+    """The video genuinely has no caption track in the language (an answer, not a failure)."""
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,10 @@ class Transcript:
     cues: tuple[Cue, ...]
     description: str = ""
     source_format: str = UNKNOWN_FORMAT
+    # Metadata for a header line; "" when unknown (older cache entries have none).
+    title: str = ""
+    channel: str = ""
+    upload_date: str = ""
 
 
 def parse_vtt(raw: str) -> tuple[Cue, ...]:
@@ -111,13 +119,14 @@ def parse_json3(raw: str) -> tuple[Cue, ...]:
     return tuple(cues)
 
 
-def cache_path(video_id: str, config: Config) -> Path:
-    return config.data_root / "transcripts" / f"{video_id}.json"
+def cache_path(video_id: str, config: Config, language: str = ENGLISH) -> Path:
+    name = video_id if language == ENGLISH else f"{video_id}.{language}"
+    return config.data_root / "transcripts" / f"{name}.json"
 
 
-def load_cached(video_id: str, config: Config) -> Transcript | None:
+def load_cached(video_id: str, config: Config, language: str = ENGLISH) -> Transcript | None:
     """The cached transcript, or None. A corrupt entry reads as absent (refetched)."""
-    path = cache_path(video_id, config)
+    path = cache_path(video_id, config, language)
     if not path.exists():
         return None
     try:
@@ -130,18 +139,21 @@ def load_cached(video_id: str, config: Config) -> Transcript | None:
             ),
             description=str(record.get("description", "")),
             source_format=str(record.get("source_format", UNKNOWN_FORMAT)),
+            title=str(record.get("title", "")),
+            channel=str(record.get("channel", "")),
+            upload_date=str(record.get("upload_date", "")),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
-def fetch_transcript(video_id: str) -> Transcript:
+def fetch_transcript(video_id: str, language: str = ENGLISH) -> Transcript:
     """Fetch and parse one video's captions. Never touches the cache.
 
-    Raises `NoCaptions` when there is no English track; every other exception
-    propagates so the caller, which owns the ledger, decides what it means.
+    Raises `NoCaptions` when there is no track in the language; every other
+    exception propagates so the caller, which owns the ledger, decides what it means.
     """
-    fetched = fetch_video(video_id)
+    fetched = fetch_video(video_id, language)
     if fetched.captions is None:
         raise NoCaptions(video_id)
     cues = (
@@ -149,7 +161,32 @@ def fetch_transcript(video_id: str) -> Transcript:
         if fetched.caption_format == JSON3
         else parse_vtt(fetched.captions)
     )
-    return Transcript(video_id, cues, fetched.description, fetched.caption_format)
+    return Transcript(
+        video_id,
+        cues,
+        fetched.description,
+        fetched.caption_format,
+        title=fetched.title,
+        channel=fetched.channel,
+        upload_date=fetched.upload_date,
+    )
+
+
+def get_transcript(
+    video_id: str, config: Config, language: str = ENGLISH
+) -> tuple[Transcript, bool]:
+    """One video on demand: the cached transcript, else fetch it once and cache it.
+
+    Returns the transcript and whether it was fetched now. No pacing, no
+    retries and no ledger: a single request, and whatever fails (`NoCaptions`,
+    a refusal, a network error) propagates for the caller to report.
+    """
+    cached = load_cached(video_id, config, language)
+    if cached is not None:
+        return cached, False
+    transcript = fetch_transcript(video_id, language)
+    write_cache(transcript, config, language)
+    return transcript, True
 
 
 def fetch_all(
@@ -208,9 +245,9 @@ def _failure(video: Video, failure_class: str, detail: str) -> FetchFailure:
     )
 
 
-def write_cache(transcript: Transcript, config: Config) -> None:
+def write_cache(transcript: Transcript, config: Config, language: str = ENGLISH) -> None:
     """Write one transcript as deterministic JSON, atomically."""
-    path = cache_path(transcript.video_id, config)
+    path = cache_path(transcript.video_id, config, language)
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "video_id": transcript.video_id,
@@ -218,6 +255,11 @@ def write_cache(transcript: Transcript, config: Config) -> None:
         "description": transcript.description,
         "source_format": transcript.source_format,
     }
+    # Metadata only when known, so records without it keep their old shape.
+    for key in ("title", "channel", "upload_date"):
+        value = getattr(transcript, key)
+        if value:
+            record[key] = value
     tmp = path.with_suffix(".json.tmp")
     with tmp.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(record, sort_keys=True))
@@ -225,20 +267,28 @@ def write_cache(transcript: Transcript, config: Config) -> None:
     tmp.replace(path)
 
 
-def render_text(transcript: Transcript, every_seconds: float = 60.0) -> str:
-    """Plain reading text: cues joined into paragraphs, a `[m:ss]` mark per paragraph."""
+def render_text(
+    transcript: Transcript, every_seconds: float = 60.0, *, timestamps: bool = True
+) -> str:
+    """Plain reading text: cues joined into paragraphs, a `[m:ss]` mark per
+    paragraph (left out with `timestamps=False`)."""
     paragraphs: list[str] = []
     current: list[str] = []
     started = 0.0
+
+    def paragraph() -> str:
+        text = " ".join(current)
+        return f"[{_clock(started)}] {text}" if timestamps else text
+
     for cue in transcript.cues:
         if current and cue.start_seconds - started >= every_seconds:
-            paragraphs.append(f"[{_clock(started)}] {' '.join(current)}")
+            paragraphs.append(paragraph())
             current = []
         if not current:
             started = cue.start_seconds
         current.append(cue.text)
     if current:
-        paragraphs.append(f"[{_clock(started)}] {' '.join(current)}")
+        paragraphs.append(paragraph())
     return "\n\n".join(paragraphs) + "\n" if paragraphs else ""
 
 

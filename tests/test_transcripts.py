@@ -74,7 +74,7 @@ def test_render_text_marks_paragraphs_by_time() -> None:
 def _fake_boundary(monkeypatch: pytest.MonkeyPatch, outcomes: dict[str, object]) -> list[str]:
     calls: list[str] = []
 
-    def fake(video_id: str) -> VideoFetch:
+    def fake(video_id: str, language: str = "en") -> VideoFetch:
         calls.append(video_id)
         outcome = outcomes[video_id]
         if isinstance(outcome, Exception):
